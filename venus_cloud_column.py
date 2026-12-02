@@ -13,7 +13,8 @@ On a Venus T(p) column it computes, for the LFRic implementation:
      constants of Kasten (1968), CO2 viscosity from Laesecke & Muzny (2017,
      J. Phys. Chem. Ref. Data 46, 013107, Eq. 4) and the kinetic mean free path,
      and its Courant number on the LFRic grid;
-  4. chemical time scales of Karyu's reactions R2-R4 against the timestep;
+  4. chemical time scales of Karyu's reactions R1-R4 against the timestep,
+     R1 with the subsolar O profile digitised from Karyu Fig. 1c;
   5. reference values for the Fortran unit tests.
 Items 2 and 3 are computed for two mode sets: Karyu's (Table 2 sizes, 75 %
 H2SO4 in every mode) and the WP2 spectral file's (larger medians for modes 2'
@@ -23,9 +24,11 @@ Before any of this, three implementation checks are printed: the viscosity
 correlation against the published check values, the mean free path against
 Kasten's value for air, and the fall speed against Kasten's Table 1.
 
-Usage: python3 venus_cloud_column.py [--atm FILE] [--savedir DIR]
-  --atm      SOCRATES column file (default: venus_atm_obs_so2.raw in the
-             SOCRATES fork's examples/venus_sw)
+Usage: python3 venus_cloud_column.py [--atm FILE] [--o-profile FILE] [--savedir DIR]
+  --atm        SOCRATES column file (default: venus_atm_obs_so2.raw in the
+               SOCRATES fork's examples/venus_sw)
+  --o-profile  O profile from digitise_karyu_fig1c.py
+               (default data/karyu2023_fig1c_O.txt)
   --savedir  where the figure and the reference-value table go (default outputs)
 """
 import argparse
@@ -88,6 +91,11 @@ HAUS = [(49.0, 16.0, 3.5, 1.0, 193.5),
 SPLIT_FIXED_ABOVE_KM = 68.0
 
 # Karyu Table 3 rate coefficients: cm6 s-1 (three-body), cm3 s-1 (two-body)
+def k1(t):
+    """SO2 + O + M -> SO3 + M."""
+    return 5.0e-22 * t ** -3.0 * np.exp(-2400.0 / t)
+
+
 def k2(t):
     """SO3 + H2O + H2O -> H2SO4 + H2O."""
     return 2.3e-43 * t * np.exp(6540.0 / t)
@@ -110,7 +118,7 @@ LM_A = [1749.354893188350, -369.069300007128, 5423856.34887691,
 
 # Mode colours: categorical slots 1-4 of the reference palette, fixed order.
 MODE_COLOURS = ['#257de0', '#f47230', '#00b894', '#f2a600']
-REACTION_COLOURS = ['#ee7fac', '#008a17', '#6a4ce2']
+REACTION_COLOURS = ['#c43b00', '#ee7fac', '#008a17', '#6a4ce2']
 INK = '#1f1f1f'
 INK_2 = '#6b6b6b'
 
@@ -263,6 +271,7 @@ def vmr(q, molar_mass, m_air):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--atm', default=DEFAULT_ATM)
+    ap.add_argument('--o-profile', default=os.path.join('data', 'karyu2023_fig1c_O.txt'))
     ap.add_argument('--savedir', default='outputs')
     args = ap.parse_args()
     os.makedirs(args.savedir, exist_ok=True)
@@ -319,14 +328,19 @@ def main():
     n = number_density_cm3(p, t)
     n_h2o = n * vmr(col['H2O'], M_H2O, m_air)
     n_co = n * vmr(col['CO'], M_CO, m_air)
+    # O is zero below the digitised curve, where Fig. 1c puts it under 1e-12.
+    o_tab = np.loadtxt(args.o_profile)
+    o_vmr = np.interp(z_km, o_tab[:, 0], 10.0 ** o_tab[:, 1], left=0.0)
+    with np.errstate(divide='ignore'):
+        tau_r1 = 1.0 / (k1(t) * n * o_vmr * n)
     tau = {
+        'R1: SO2 + O + M at zenith angle 0, 1/(k1 [O][M])': tau_r1,
         'R2: SO3 hydration, 1/(k2 [H2O]^2)': 1.0 / (k2(t) * n_h2o ** 2),
         'R3: H2SO4 + H2O, 1/(k3 [H2O])': 1.0 / (k3(t) * n_h2o),
         'R4: SO3 + CO, 1/(k4 [CO])': 1.0 / (k4(t) * n_co),
     }
     report.append(f'Chemical time scales (dt = {DT_MODEL:.0f} s)')
     report.append('-----------------------------------')
-    report.append('R1 (SO2 + O + M) is not evaluated: it needs the O profile.')
     for name, tt in tau.items():
         short = tt < DT_MODEL
         rng = (f'shorter than dt from {z_km[short].min():.1f} to '
