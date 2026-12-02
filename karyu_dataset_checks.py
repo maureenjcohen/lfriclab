@@ -151,6 +151,7 @@ def check_split(data, pressures, zdef):
         head += f' {"mode " + name:>16}'
     lines.append(head)
     r_g = vcc.SIZE_SETS['Karyu (2023)']
+    w_acid, rho = vcc.COMPOSITION['Karyu (2023)']
     for k in range(NK):
         shares, sat_shares, zs = [], [], []
         for d, p in zip(data, pressures):
@@ -167,14 +168,14 @@ def check_split(data, pressures, zdef):
         if shares.shape[1] == 0:
             continue
         z_km = np.mean(zs) / 1e3
-        haus = vcc.mode_split(np.array([z_km]), r_g)[:, 0]
+        haus = vcc.mode_split(np.array([z_km]), r_g, w_acid, rho)[:, 0]
         use = sat_shares if sat_shares.shape[1] else shares
         row = f'{k + 1:5d} {z_km:6.1f} {shares.shape[1]:6d} {sat_shares.shape[1]:6d}'
         for j in range(4):
             row += f'   {np.median(use[j]):5.3f} [{haus[j]:5.3f}]'
         lines.append(row)
         if zdef is not None:
-            nom = vcc.mode_split(np.array([zdef[k]]), r_g)[:, 0]
+            nom = vcc.mode_split(np.array([zdef[k]]), r_g, w_acid, rho)[:, 0]
             lines.append(f'{"nominal":>12} {zdef[k]:5.1f} km' + ' ' * 2
                          + ''.join(f'   {"":5s} {{{nom[j]:5.3f}}}' for j in range(4)))
         spread = np.percentile(use, 75, axis=1) - np.percentile(use, 25, axis=1)

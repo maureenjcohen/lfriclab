@@ -15,8 +15,9 @@ On a Venus T(p) column it computes, for the LFRic implementation:
      and its Courant number on the LFRic grid;
   4. chemical time scales of Karyu's reactions R2-R4 against the timestep;
   5. reference values for the Fortran unit tests.
-Items 2 and 3 are computed for two size sets: Karyu's Table 2 and the WP2
-spectral file's (larger medians for modes 2' and 3). Every mode is 75 % H2SO4.
+Items 2 and 3 are computed for two mode sets: Karyu's (Table 2 sizes, 75 %
+H2SO4 in every mode) and the WP2 spectral file's (larger medians for modes 2'
+and 3, which are 95.6 % H2SO4).
 
 Before any of this, three implementation checks are printed: the viscosity
 correlation against the published check values, the mean free path against
@@ -58,9 +59,6 @@ R_GAS = 191.354             # J kg-1 K-1
 DZ_MODEL = 90.0e3 / 60
 DT_MODEL = 600.0
 
-# Cloud composition (D2): 75 % H2SO4 by mass in every mode
-W_ACID = 0.75
-RHO_DROP = 1675.0           # kg m-3
 
 # Kasten (1968) slip constants, valid with the kinetic mean free path
 KASTEN_A, KASTEN_B, KASTEN_C = 1.249, 0.42, 0.87
@@ -70,6 +68,16 @@ SIGMA_G = np.array([1.56, 1.29, 1.23, 1.28])
 SIZE_SETS = {
     'Karyu (2023)': np.array([0.30, 1.00, 1.26, 3.13]) * 1e-6,
     'WP2 spectral file': np.array([0.30, 1.00, 1.40, 3.65]) * 1e-6,
+}
+# H2SO4 mass fraction w and droplet density rho (kg m-3) of each mode. Karyu:
+# 75 % acid everywhere, density at 15 C. WP2: the spectral file's acid
+# fractions; 95.6 % acid at 302.5 K, the mean temperature of the mass of modes
+# 2' and 3 in the Haus cloud (Vehkamaki et al. 2002, Eq. 10).
+COMPOSITION = {
+    'Karyu (2023)': (np.array([0.75, 0.75, 0.75, 0.75]),
+                     np.array([1675.0, 1675.0, 1675.0, 1675.0])),
+    'WP2 spectral file': (np.array([0.75, 0.75, 0.956, 0.956]),
+                          np.array([1675.0, 1675.0, 1835.0, 1835.0])),
 }
 
 # Haus et al. (2015) Table 1: z_b, z_c, H_up, H_lo (km), N0 (cm-3)
@@ -206,13 +214,16 @@ def haus_number_density(z_km, j):
     return out
 
 
-def mode_split(z_km, r_g):
-    """Mass fraction f_j(z) of new cloud going to each mode; rows are modes."""
+def mode_split(z_km, r_g, w_acid, rho):
+    """Fraction f_j(z) of newly condensed H2SO4 going to each mode; rows are
+    modes. Weighting each mode's droplet mass in the Haus cloud by its acid
+    fraction makes the new droplet mass follow the Haus distribution when the
+    modes differ in acid fraction."""
     z_eval = np.minimum(z_km, SPLIT_FIXED_ABOVE_KM)
-    mass = np.array([haus_number_density(z_eval, j)
-                     * mean_mass(r_g[j], SIGMA_G[j], RHO_DROP)
+    acid = np.array([haus_number_density(z_eval, j)
+                     * mean_mass(r_g[j], SIGMA_G[j], rho[j]) * w_acid[j]
                      for j in range(4)])
-    return mass / mass.sum(axis=0)
+    return acid / acid.sum(axis=0)
 
 
 def checks():
@@ -282,8 +293,9 @@ def main():
     lam = mean_free_path(eta, p, t, M_CO2)
     split, speed = {}, {}
     for name, r_g in SIZE_SETS.items():
-        split[name] = mode_split(z_km, r_g)
-        speed[name] = np.array([fall_speed(r_eff(r_g[j], SIGMA_G[j]), RHO_DROP,
+        w_acid, rho = COMPOSITION[name]
+        split[name] = mode_split(z_km, r_g, w_acid, rho)
+        speed[name] = np.array([fall_speed(r_eff(r_g[j], SIGMA_G[j]), rho[j],
                                            eta, lam) for j in range(4)])
     report.append('Sedimentation')
     report.append('-------------')
@@ -323,8 +335,8 @@ def main():
     report.append('')
 
     # 5. Unit-test reference values at selected heights
-    report.append('Reference values for unit tests (WP2 sizes, 75 % acid)')
-    report.append('-------------------------------------------------------')
+    report.append('Reference values for unit tests (WP2 sizes and acid fractions)')
+    report.append('--------------------------------------------------------------')
     report.append('  z(km)       p(Pa)     T(K)    q_sat(kg/kg)  eta(Pa s)   lambda(m)'
                   '   w_sed modes 1, 2, 2\', 3 (m/s)   f_j modes 1, 2, 2\', 3')
     for z_ref in (45.0, 50.0, 55.0, 60.0, 65.0, 70.0):
@@ -378,7 +390,7 @@ def plot(z_km, qs_vmr, init_vmr, split, speed, tau, savedir):
     ax.set_xlim(0, 1)
     ax.legend(fontsize=8, frameon=False, title='solid WP2, dashed Karyu',
               title_fontsize=8)
-    style(ax, 'Mass fraction of new cloud', 'b  Mode split f_j')
+    style(ax, 'Fraction of condensed H2SO4', 'b  Mode split f_j')
 
     ax = axs[2]
     for name, w in speed.items():
